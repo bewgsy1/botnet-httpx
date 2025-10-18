@@ -1,0 +1,143 @@
+#!/bin/bash
+
+# Distributed VPS scans to speedup HTTPX
+VPS_IP="127.0.0.1"             # Change me
+VPS_USER="user"                # Change me
+SSH_KEY="~/.ssh/id_your_key_here" # Change me
+INPUT_FILE="$1"
+
+
+# Color codes found online. 
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+CLEAR='\033[0m'
+
+# Logger function fancy output.
+logger() {
+    echo -e "[$(date +${RED}%H:%M:%S${CLEAR})] $*"
+}
+
+# Creating some nice lines 
+smart_line() {
+    echo -e "${CYAN}─────────────────────────────────────────${CLEAR}"
+}
+# Nice small simple banner CBA using ASCII art.
+banner() {
+    clear 
+    echo -e "${CYAN}>${CLEAR} ${RED}nothanks${CLEAR} | distributed httpx scanner"
+    echo -e "${CYAN}─────────────────────────────────────────${CLEAR}"
+    echo -e "${CYAN}User${CLEAR}: $USER | ${CYAN}VPS${CLEAR}: $VPS_IP | ${CYAN}Count${CLEAR}: 1"
+    echo -e "${CYAN}─────────────────────────────────────────${CLEAR}"
+    logger "${RED}© nothanks${CLEAR} - fast httpx"
+    logger "Loaded zombies for scan: ${CYAN}✓${CLEAR}"
+    
+}
+
+# Run subfinder PIPE all output to /dev/null to hide output!
+getsubs() {
+    logger "${CYAN}!${CLEAR} Running subfinder please wait..."
+    
+    # Background subfinder
+    subfinder -d "$INPUT_FILE" -silent | grep -v "[0-9]" | anew "$WORK_DIR/subdomains.txt" &> /dev/null &
+    local pid=$!
+    local spinner=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local i=0
+    
+    # $! is the process ID of the last background command
+    # save it as pid variable. 
+    # kill -0 asks is this process $pid still running? 
+    # If it is then display a spinner. 
+    while kill -0 $pid 2>/dev/null; do
+        echo -ne "\r[$(date +${RED}%H:%M:%S${CLEAR})] ${CYAN}${spinner[$i]}${CLEAR} Running subfinder"
+        ((i++))
+        ((i%=10))
+        sleep 0.1
+    done
+    echo -e "\r[$(date +${RED}%H:%M:%S${CLEAR})] ${CYAN}✓${CLEAR} Subfinder completed"
+}
+
+sort_subdomains() {
+    midpoint=$((total / 2))
+    logger "${CYAN}→${CLEAR} Splitting $total subdomains evenly..."
+    
+    head -n $midpoint "$WORK_DIR/subdomains.txt" > $WORK_DIR/subs1.txt
+    tail -n +$((midpoint + 1)) "$WORK_DIR/subdomains.txt" > $WORK_DIR/subs2.txt
+
+}
+
+send_files() {
+    logger "${CYAN}→${CLEAR} Sending ${WORD_DIR}/subs2.txt to $VPS_IP..."
+    ssh -i "${SSH_KEY}" "${VPS_USER}@${VPS_IP}" "mkdir -p $WORK_DIR" &> /dev/null 
+    scp -i "${SSH_KEY}" $WORK_DIR/subs2.txt "${VPS_USER}@${VPS_IP}:$WORK_DIR/" &>/dev/null
+    wait 
+}
+
+# Im using full paths to avoid any errors.
+execute_bots() {
+
+    # Display information 
+    logger "${CYAN}→${CLEAR} ${RED}[HTTPX]${CLEAR} Running on ${VPS_IP}"
+    logger "${CYAN}→${CLEAR} ${RED}[HTTPX]${CLEAR} Running on $(hostname -I | cut -d " " -f 1)"
+    ssh -i "${SSH_KEY}" "${VPS_USER}@${VPS_IP}" "~/go/bin/httpx -l $WORK_DIR/subs2.txt -t 150 -o $WORK_DIR/httpx2.txt -silent" &> /dev/null &
+    local pid_vps=$!
+
+    ~/go/bin/httpx -l "$WORK_DIR/subs1.txt" -t 150 -o $WORK_DIR/httpx1.txt -silent &> /dev/null &
+    local pid_local=$!
+    
+    local spinner=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local i=0
+
+    # Whilst pid of vps job or pid of local is still running display spinner.
+    while kill -0 $pid_vps 2>/dev/null || kill -0 $pid_local 2>/dev/null; do
+        echo -ne "\r[$(date +${RED}%H:%M:%S${CLEAR})] ${CYAN}${spinner[$i]}${CLEAR} Running HTTPX on both VPS"
+        ((i++))
+        ((i%=10))
+        sleep 0.1
+    done
+
+    echo -e "\r[$(date +${RED}%H:%M:%S${CLEAR})] ${CYAN}✓${CLEAR} HTTPX scans complete"
+
+    logger "${CYAN}→${CLEAR} HTTPX scans both complete pulling results..."
+    scp -i "${SSH_KEY}" "${VPS_USER}@${VPS_IP}:$WORK_DIR/httpx2.txt" $WORK_DIR/httpx2.txt &> /dev/null
+
+    logger "${CYAN}→${CLEAR} Merging results..."
+    cat $WORK_DIR/httpx1.txt $WORK_DIR/httpx2.txt > $WORK_DIR/live.txt
+
+    logger "${CYAN}→${CLEAR} Found $(wc -l < $WORK_DIR/live.txt) subdomains"
+    logger "${CYAN}→${CLEAR} Results saved to ${WORD_DIR/live.txt}"
+    logger "${CYAN}→${CLEAR} distributed scanner completed enjoy..."
+
+}
+
+
+banner
+
+if [[ -z "$INPUT_FILE" ]]; then    
+    logger "[${CYAN}Usage${CLEAR}]: $0 subdomain.com"
+    exit 1
+fi
+
+# Remove https:// or http://
+domain="${INPUT_FILE#*://}"
+
+# Remove path
+domain="${domain%%/*}"
+
+WORK_DIR="$HOME/results/$domain"
+
+mkdir -p "$WORK_DIR"
+
+# Run subfinder
+getsubs
+# Calculate n# of domains and split in half.
+total=$(wc -l < "$WORK_DIR/subdomains.txt")
+logger "${CYAN}►${CLEAR} $total total subdomains found in [${RED}${WORK_DIR/subdomains.txt}${CLEAR}]"
+
+# Add a nice smart line.
+smart_line
+# Sort subdomains in halfs. heads, tails method
+sort_subdomains
+# Add a nice smart line. 
+send_files 
+execute_bots
+smart_line
